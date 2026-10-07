@@ -1,0 +1,51 @@
+# Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Downloaded training data, token caches, and model artifacts
+data/*
+!data/english-tokenizer.json
+!data/prefixes.jsonl
+!data/make_ppl_example_jsonl.py
+outputs/
+wandb/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+
+# Local assignment outputs and personal reports
+results.json
+submission/
+submission.zip
+reports/*
+!reports/github/
+*.aux
+*.log
+*.out
+*.synctex.gz
+
+# Local credentials and editor/OS files
+.env
+.env.*
+!.env.example
+.aws/
+.ssh/
+.netrc
+*.pem
+*.key
+.DS_Store
+._*
+__MACOSX/
+.idea/
+.vscode/
