@@ -9,7 +9,6 @@ from omegaconf import OmegaConf
 from tqdm import trange
 from lm.model import DecoderLM
 from lm.utils import determine_device, enable_tf32
-from lm.train import compute_language_modeling_loss
 
 
 def softmax_with_temperature(
@@ -27,7 +26,7 @@ def softmax_with_temperature(
 
     # to avoid division by 0
     temperature = max(temperature, 1e-5)
-    return ...
+    return torch.softmax(logits / temperature, dim=-1)
 
 
 @torch.inference_mode()
@@ -60,9 +59,82 @@ def generate(
         padding tokens, and 1.0 everywhere else.
     """
 
-    generations = ...
-    perplexity = ...
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+    if max_new_tokens < 0:
+        raise ValueError("max_new_tokens must be nonnegative")
 
+    generations = []
+    total_nll = 0.0
+    total_tokens = 0
+    model.eval()
+
+    for start in trange(0, len(prefixes), batch_size):
+        batch = prefixes[start:start + batch_size]
+        encoded = [
+            tokenizer.encode(text) or [tokenizer.eot_token]
+            for text in batch
+        ]
+
+        # Keep each input within the learned positional embedding limit.
+        encoded = [tokens[-model.n_positions:] for tokens in encoded]
+        width = max(map(len, encoded))
+
+        input_ids = torch.full(
+            (len(batch), width),
+            tokenizer.eot_token,
+            dtype=torch.long,
+            device=device,
+        )
+        attention_mask = torch.zeros(
+            (len(batch), width), dtype=torch.float32, device=device
+        )
+
+        for row, tokens in enumerate(encoded):
+            input_ids[row, -len(tokens):] = torch.tensor(
+                tokens, dtype=torch.long, device=device
+            )
+            attention_mask[row, -len(tokens):] = 1.0
+
+        generated_tokens = []
+
+        for _ in range(max_new_tokens):
+            context = input_ids[:, -model.n_positions:]
+            mask = attention_mask[:, -model.n_positions:]
+
+            logits = model(context, attention_mask=mask)[:, -1, :]
+            probs = softmax_with_temperature(logits, temperature)
+            next_token = torch.multinomial(probs, num_samples=1)
+
+            # Score only the new tokens using the untempered model distribution.
+            log_probs = torch.log_softmax(logits.float(), dim=-1)
+            total_nll -= log_probs.gather(1, next_token).sum().item()
+            total_tokens += len(batch)
+
+            generated_tokens.append(next_token)
+            input_ids = torch.cat([input_ids, next_token], dim=1)
+            attention_mask = torch.cat(
+                [
+                    attention_mask,
+                    torch.ones(
+                        (len(batch), 1),
+                        dtype=attention_mask.dtype,
+                        device=device,
+                    ),
+                ],
+                dim=1,
+            )
+
+        if generated_tokens:
+            continuation = torch.cat(generated_tokens, dim=1).tolist()
+            generations.extend(tokenizer.decode(tokens) for tokens in continuation)
+        else:
+            generations.extend([""] * len(batch))
+
+    perplexity = (
+        math.exp(total_nll / total_tokens)
+        if total_tokens else float("nan")
+    )
     print(f"Perplexity: {perplexity}")
     return generations
 
